@@ -7,6 +7,7 @@ import torch
 import torch.nn as nn
 from torch.nn.utils.rnn import pad_sequence
 
+from flashppi.device import get_autocast_params, is_npu_available
 from flashppi.embed_store import EmbeddingStore, write_embedding_store
 from flashppi.pipeline import faiss_topk, score_pairs
 
@@ -77,8 +78,7 @@ class DummyEquivalenceTokenizer:
 def legacy_pipeline_score(model, tokenizer, sequences, device, batch_size=2, top_k=3):
     """Reference implementation matching original predict_proteome.py logic."""
     query_embeds, key_embeds, residue_embeds_list, seq_lengths = [], [], [], []
-    autocast_device = str(device).split(":")[0] if "cuda" in str(device) else "cpu"
-    autocast_dtype = torch.float16 if "cuda" in str(device) else torch.bfloat16
+    autocast_device, autocast_dtype = get_autocast_params(device)
 
     with torch.no_grad():
         for i in range(0, len(sequences), batch_size):
@@ -132,8 +132,7 @@ def legacy_pipeline_score(model, tokenizer, sequences, device, batch_size=2, top
 
 
 class TestPipelineEquivalence(unittest.TestCase):
-    def test_staged_vs_legacy_equivalence(self):
-        device = "cpu"
+    def _run_equivalence_check(self, device: str):
         model = DummyEquivalenceModel(plm_dim=32, clip_dim=16).to(device).eval()
         tokenizer = DummyEquivalenceTokenizer()
 
@@ -190,8 +189,15 @@ class TestPipelineEquivalence(unittest.TestCase):
 
                 # Scores must agree closely (max diff < 1e-3)
                 max_diff = np.max(np.abs(legacy_scores - staged_scores))
-                print(f"Max absolute score difference between legacy and staged: {max_diff:.6f}")
+                print(f"[{device}] Max absolute score difference between legacy and staged: {max_diff:.6f}")
                 self.assertLess(max_diff, 1e-3)
+
+    def test_staged_vs_legacy_equivalence(self):
+        self._run_equivalence_check("cpu")
+
+    @unittest.skipUnless(is_npu_available(), "Ascend NPU not available")
+    def test_staged_vs_legacy_equivalence_npu(self):
+        self._run_equivalence_check("npu")
 
 
 if __name__ == "__main__":

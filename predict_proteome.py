@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import torch
 
+from flashppi.device import get_default_device
 from flashppi.pipeline import ensure_embeddings, faiss_topk, load_model, score_pairs
 
 
@@ -102,13 +103,19 @@ def main():
         action="store_true",
         help="Delete intermediate HDF5 embedding file after completion.",
     )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default=None,
+        help="Device to run inference on (default: auto-detect npu, cuda, or cpu).",
+    )
 
     args = parser.parse_args()
 
     if not args.fasta and not args.embeddings:
         parser.error("You must specify either --fasta or --embeddings.")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = args.device or get_default_device()
     model, tokenizer = load_model(args.model_name, device)
 
     print("Stage 1: Ensuring protein embeddings in HDF5 cache...")

@@ -15,12 +15,14 @@ Usage:
 import argparse
 import os
 from collections import defaultdict
+from typing import Optional, Union
 
 import numpy as np
 import pandas as pd
 import torch
 from tqdm import tqdm
 
+from flashppi.device import get_autocast_params, get_default_device, supports_non_blocking
 from flashppi.pipeline import ensure_embeddings, faiss_topk, load_model
 
 
@@ -31,7 +33,7 @@ def score_cross_pairs(
     inference_tasks,
     n_host: int,
     contact_batch_size: int = 64,
-    device: str = "cuda",
+    device: Optional[Union[str, torch.device]] = None,
     desc: str = "Contact prediction",
     raw_scores_path: str = None,
 ):
@@ -39,13 +41,16 @@ def score_cross_pairs(
     Computes contact scores for cross-proteome candidate pairs.
     Candidate target index `c` maps to host_store if c < n_host, or viral_store if c >= n_host.
     """
+    if device is None:
+        device = get_default_device()
+
     n_tasks = len(inference_tasks)
     if n_tasks == 0:
         return np.empty(0, dtype=np.float32)
 
     scores_out = np.zeros(n_tasks, dtype=np.float32)
-    autocast_device = str(device).split(":")[0] if "cuda" in str(device) else "cpu"
-    autocast_dtype = torch.float16 if "cuda" in str(device) else torch.bfloat16
+    autocast_device, autocast_dtype = get_autocast_params(device)
+    non_blocking = supports_non_blocking(device)
 
     parquet_rows = [] if raw_scores_path else None
     plm_dim = viral_store.plm_dim
@@ -81,7 +86,6 @@ def score_cross_pairs(
                     pad_c[row, :L, :] = c_res_list[row]
                     mask_c[row, :L] = 1
 
-            non_blocking = "cuda" in str(device)
             pad_c = pad_c.to(device, non_blocking=non_blocking)
             mask_c = mask_c.to(device, non_blocking=non_blocking)
 
@@ -212,6 +216,12 @@ def main():
         action="store_true",
         help="Delete intermediate HDF5 embedding files after completion.",
     )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default=None,
+        help="Device to run inference on (default: auto-detect npu, cuda, or cpu).",
+    )
 
     args = parser.parse_args()
 
@@ -220,7 +230,7 @@ def main():
     if not args.viral_fasta and not args.viral_embeddings:
         parser.error("You must specify either --viral_fasta or --viral_embeddings.")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = args.device or get_default_device()
     model, tokenizer = load_model(args.model_name, device)
 
     # Stage 1: Ensure both proteome embeddings in HDF5 caches

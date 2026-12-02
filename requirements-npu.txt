@@ -1,0 +1,20 @@
+# Ascend NPU user-space dependencies for FlashPPI.
+# NOTE: torch and torch_npu MUST be provided by your Ascend/CANN environment
+# (e.g., torch==2.7.1+cpu and torch_npu==2.7.1.post2). Do NOT install standard
+# PyPI `torch` here or it will overwrite the Ascend-enabled build.
+# Also omit `flash-attn` (CUDA-only); NPU uses F.scaled_dot_product_attention.
+
+transformers>=4.53.0
+accelerate>=1.0.0
+datasets>=3.0.0
+einops>=0.8.0
+safetensors>=0.4.5
+PyYAML>=6.0.0
+biopython>=1.80
+numpy>=1.24.0
+pandas>=2.0.0
+faiss-cpu>=1.13.0
+tqdm>=4.65.0
+matplotlib>=3.7.0
+h5py>=3.8.0
+pyarrow>=10.0.0

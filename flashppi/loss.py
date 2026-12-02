@@ -3,6 +3,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from contextlib import nullcontext
 
+from .device import get_device_rng_state, set_device_rng_state
+
 try:
     import torch.distributed.nn
     from torch import distributed as dist
@@ -267,9 +269,9 @@ class PPIGradientCache:
         return chunks, seq1_clusters, seq2_clusters
 
     def set_random_state(self, state):
-        cpu_rng, gpu_rng = state
+        cpu_rng, dev_rng = state
         torch.set_rng_state(cpu_rng)
-        torch.cuda.set_rng_state(gpu_rng, self.device)
+        set_device_rng_state(dev_rng, self.device)
 
     def step(self, batch):
         chunks, seq1_clusters, seq2_clusters = self.split_data(batch)
@@ -288,7 +290,7 @@ class PPIGradientCache:
         local_clusters2_cache = []
         with torch.no_grad(), self.accelerator.autocast():
             for chunk in chunks:
-                rnd_states.append((torch.get_rng_state(), torch.cuda.get_rng_state(self.device)))
+                rnd_states.append((torch.get_rng_state(), get_device_rng_state(self.device)))
                 e1, e2, clusters1_chunk, clusters2_chunk = unwrapped_model.embed_pair(
                     chunk['s1_ids'], chunk['s2_ids'],
                     chunk['s1_mask'], chunk['s2_mask'],
@@ -325,7 +327,7 @@ class PPIGradientCache:
         world_size = self.accelerator.num_processes
         grads1 = big_e1.grad * world_size
         grads2 = big_e2.grad * world_size
-        effective_chunk_size = self.chunk_size * 2 if swap_self_negative else self.chunk_size
+        effective_chunk_size = self.chunk_size * 2 if unwrapped_model.swap_self_negative else self.chunk_size
         chunked_grads1 = torch.split(grads1, effective_chunk_size)
         chunked_grads2 = torch.split(grads2, effective_chunk_size)
 
@@ -339,32 +341,33 @@ class PPIGradientCache:
             context = nullcontext() if is_last_chunk else self.accelerator.no_sync(self.model)
             
             with context:
-                outputs = self.model(
-                    chunk['s1_ids'], chunk['s2_ids'], 
-                    chunk['s1_mask'], chunk['s2_mask'],
-                    chunk.get('seq1_cluster'), chunk.get('seq2_cluster')
-                )
-                c1, c2, c_logits, logit_scale_out, c_valid_mask = outputs[:5]
-                
-                # Capture logit_scale from the last chunk for logging
-                if is_last_chunk:
-                    logit_scale_val = logit_scale_out.item()
-                
-                surrogate = (torch.sum(c1 * chunked_grads1[i]) + torch.sum(c2 * chunked_grads2[i])) * self.clip_weight
-                
-                # Contact Loss
-                c_loss = torch.tensor(0.0, device=self.device)
-                if c_logits is not None:
-                    c_loss = self.contact_loss_fn(c_logits, chunk['targets'], c_valid_mask)
-                    c_loss = c_loss / len(chunks)
-                    total_contact_loss += c_loss.item()
-                
-                # DDP expects logit_scale to be part of the graph in the backward pass of the syncing step.
-                dummy_loss = logit_scale_out * 0.0
-                if c_logits is not None:
-                     dummy_loss = dummy_loss + (c_logits.sum() * 0.0)
+                with self.accelerator.autocast():
+                    outputs = self.model(
+                        chunk['s1_ids'], chunk['s2_ids'], 
+                        chunk['s1_mask'], chunk['s2_mask'],
+                        chunk.get('seq1_cluster'), chunk.get('seq2_cluster')
+                    )
+                    c1, c2, c_logits, logit_scale_out, c_valid_mask = outputs[:5]
+                    
+                    # Capture logit_scale from the last chunk for logging
+                    if is_last_chunk:
+                        logit_scale_val = logit_scale_out.item()
+                    
+                    surrogate = (torch.sum(c1 * chunked_grads1[i]) + torch.sum(c2 * chunked_grads2[i])) * self.clip_weight
+                    
+                    # Contact Loss
+                    c_loss = torch.tensor(0.0, device=self.device)
+                    if c_logits is not None:
+                        c_loss = self.contact_loss_fn(c_logits, chunk['targets'], c_valid_mask)
+                        c_loss = c_loss / len(chunks)
+                        total_contact_loss += c_loss.item()
+                    
+                    # DDP expects logit_scale to be part of the graph in the backward pass of the syncing step.
+                    dummy_loss = logit_scale_out * 0.0
+                    if c_logits is not None:
+                         dummy_loss = dummy_loss + (c_logits.sum() * 0.0)
 
-                loss_to_backward = surrogate + c_loss * self.contact_weight + dummy_loss
+                    loss_to_backward = surrogate + c_loss * self.contact_weight + dummy_loss
 
                 self.accelerator.backward(loss_to_backward)
         

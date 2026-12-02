@@ -16,9 +16,11 @@ from accelerate.logging import get_logger
 from accelerate.utils import set_seed
 from datasets import load_dataset, concatenate_datasets
 from safetensors.torch import load_file
-from transformers import AutoTokenizer, get_cosine_with_min_lr_schedule_with_warmup, HfArgumentParser
+from transformers import AutoTokenizer, HfArgumentParser
+from transformers.optimization import get_cosine_with_min_lr_schedule_with_warmup
 from tqdm.auto import tqdm
 
+from . import device as _device  # noqa: F401
 from .config import ModelConfig, TrainingConfig
 from .model import FlashPPIModel
 from .loss import ClipLoss, ContactLoss, GradCacheClipLoss, PPIGradientCache
@@ -326,18 +328,19 @@ def main(config_file, run_name=None):
                 seq1_clusters = batch.get('seq1_cluster', None)
                 seq2_clusters = batch.get('seq2_cluster', None)
                 
-                outputs = model(
-                    seq1_ids, seq2_ids, seq1_mask, seq2_mask,
-                    seq1_clusters, seq2_clusters
-                )
-                clip_embed1, clip_embed2, contact_logits, logit_scale, contact_valid_mask, seq1_clusters, seq2_clusters = outputs[:7]
-                
-                clip_loss, top1_acc = train_loss_fn(clip_embed1, clip_embed2, logit_scale, seq1_clusters=seq1_clusters, seq2_clusters=seq2_clusters, compute_top1_acc=True)
-                clip_loss_val = clip_loss.item()
+                with accelerator.autocast():
+                    outputs = model(
+                        seq1_ids, seq2_ids, seq1_mask, seq2_mask,
+                        seq1_clusters, seq2_clusters
+                    )
+                    clip_embed1, clip_embed2, contact_logits, logit_scale, contact_valid_mask, seq1_clusters, seq2_clusters = outputs[:7]
+                    
+                    clip_loss, top1_acc = train_loss_fn(clip_embed1, clip_embed2, logit_scale, seq1_clusters=seq1_clusters, seq2_clusters=seq2_clusters, compute_top1_acc=True)
+                    clip_loss_val = clip_loss.item()
 
-                contact_loss_tensor = contact_loss(contact_logits, contact_target, contact_valid_mask)
-                contact_loss_val = contact_loss_tensor.item()
-                total_loss = training_config.clip_loss_weight * clip_loss + training_config.contact_loss_weight * contact_loss_tensor
+                    contact_loss_tensor = contact_loss(contact_logits, contact_target, contact_valid_mask)
+                    contact_loss_val = contact_loss_tensor.item()
+                    total_loss = training_config.clip_loss_weight * clip_loss + training_config.contact_loss_weight * contact_loss_tensor
                 
                 logit_scale_val = logit_scale.item()
                 

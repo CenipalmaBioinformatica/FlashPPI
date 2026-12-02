@@ -34,11 +34,17 @@ Optionally, install [Flash Attention](https://github.com/Dao-AILab/flash-attenti
 pip install flash-attn --no-build-isolation
 ```
 
+On Huawei Ascend NPU machines (where `torch` and `torch_npu` are provided by the Ascend/CANN environment), install user-space dependencies without overwriting `torch`:
+
+```bash
+pip install -r requirements-npu.txt
+```
+
 ## Usage
 
 ### Fast Proteome-wide PPI Screening (All-vs-All)
 Run the prediction script by passing your proteome FASTA file. It will output a predictions file with predicted pairs of interacting proteins and confidence scores.
-Note: Requires a machine with at least 1 GPU.
+Note: Requires a machine with at least 1 GPU or Huawei Ascend NPU (auto-detected, or pass `--device npu` / `cuda` / `cpu`).
 
 ```bash
 python predict_proteome.py --fasta my_proteome.fasta --output predictions.csv
@@ -86,11 +92,12 @@ python embed_proteome.py --fasta proteome.fasta --output proteome.flashppi.h5
 import torch
 import matplotlib.pyplot as plt
 from transformers import AutoModel, AutoTokenizer
+from flashppi.device import get_default_device
 
 seq1 = "MKTAYIAKQRQISFVKSHFSRQL"
 seq2 = "MSTAGKVIKCKAAVLW"
 
-device = "cuda" if torch.cuda.is_available() else "cpu"
+device = get_default_device()
 
 tokenizer = AutoTokenizer.from_pretrained("tattabio/flashppi", trust_remote_code=True)
 model = AutoModel.from_pretrained("tattabio/flashppi", trust_remote_code=True).to(device).eval()
@@ -122,8 +129,14 @@ plt.savefig("contact_map.png")
 # Multi-GPU
 accelerate launch --config_file configs_accelerate/multi_gpu.yaml -m flashppi.train configs_train/flashppi.yaml
 
+# Single Ascend NPU
+accelerate launch --config_file configs_accelerate/single_npu.yaml -m flashppi.train configs_train/flashppi.yaml
+
+# Multi-NPU
+accelerate launch --config_file configs_accelerate/multi_npu.yaml -m flashppi.train configs_train/flashppi.yaml
+
 # Single CPU (testing)
-accelerate launch --config_file configs_accelerate/cpu.yaml -m flashppi.train configs_train/flashppi_ESM_small.yaml
+accelerate launch --config_file configs_accelerate/cpu.yaml -m flashppi.train configs_train/flashppi_esm_small.yaml
 ```
 
 ## License

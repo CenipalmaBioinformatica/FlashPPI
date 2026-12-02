@@ -9,6 +9,8 @@ import numpy as np
 import torch
 from tqdm import tqdm
 
+from .device import get_autocast_params, supports_non_blocking
+
 
 def sequence_md5(seq: str) -> str:
     """Computes MD5 hash for a biological sequence (stripped and uppercased)."""
@@ -128,8 +130,7 @@ def write_embedding_store(
         else:
             inp = {k: v.to(device) if hasattr(v, "to") else v for k, v in inp.items()}
 
-        autocast_device = str(device).split(":")[0] if "cuda" in str(device) else "cpu"
-        autocast_dtype = torch.float16 if "cuda" in str(device) else torch.bfloat16
+        autocast_device, autocast_dtype = get_autocast_params(device)
 
         with torch.no_grad(), torch.autocast(autocast_device, dtype=autocast_dtype):
             res_dummy = model.encode_protein(inp["input_ids"], inp["attention_mask"])
@@ -180,8 +181,7 @@ def write_embedding_store(
         # Sort pending indices by length descending to fail fast on OOM and minimize padding waste
         pending_indices.sort(key=lambda idx: lengths[idx], reverse=True)
 
-        autocast_device = str(device).split(":")[0] if "cuda" in str(device) else "cpu"
-        autocast_dtype = torch.float16 if "cuda" in str(device) else torch.bfloat16
+        autocast_device, autocast_dtype = get_autocast_params(device)
 
         with torch.no_grad():
             for b_start in tqdm(range(0, len(pending_indices), batch_size), desc=desc, unit="batch"):
@@ -332,8 +332,7 @@ class EmbeddingStore:
                 pad_tensor[row, :seq_len, :] = res_i
                 mask_tensor[row, :seq_len] = 1
 
-        device_str = str(device)
-        non_blocking = "cuda" in device_str
+        non_blocking = supports_non_blocking(device)
         return pad_tensor.to(device, non_blocking=non_blocking), mask_tensor.to(
             device, non_blocking=non_blocking
         )

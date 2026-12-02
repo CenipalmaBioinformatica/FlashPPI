@@ -27,7 +27,7 @@ def get_clip_metrics(seq1_features, seq2_features, logit_scale, seq1_clusters=No
         valid_match = torch.isin(batch_keys, valid_keys)
         valid_match = valid_match | torch.eye(N, dtype=torch.bool, device=valid_match.device)
     else:
-        valid_match = torch.eye(N, dtype=torch.bool)
+        valid_match = torch.eye(N, dtype=torch.bool, device=seq1_features.device)
 
     seq1_features = seq1_features.float()
     seq2_features = seq2_features.float()
@@ -44,7 +44,7 @@ def get_clip_metrics(seq1_features, seq2_features, logit_scale, seq1_clusters=No
         valid_in_ranking = torch.gather(valid_mask, 1, ranking)
         first_valid_idx = valid_in_ranking.int().argmax(dim=1)
         is_valid = torch.gather(valid_in_ranking, 1, first_valid_idx.unsqueeze(1)).squeeze(1)
-        ranks = torch.where(is_valid, first_valid_idx + 1, torch.tensor(N + 1)).numpy()
+        ranks = torch.where(is_valid, first_valid_idx + 1, torch.tensor(N + 1, device=first_valid_idx.device)).cpu().numpy()
 
         metrics[f"{name}_mean_rank"] = float(ranks.mean())
         metrics[f"{name}_median_rank"] = float(np.floor(np.median(ranks)))
@@ -83,12 +83,13 @@ def evaluate(model, val_loader, accelerator, training_config, clip_loss_fn, comp
                 seq1_clusters = seq1_clusters.to(accelerator.device)
                 seq2_clusters = seq2_clusters.to(accelerator.device)
 
-            outputs = model(
-                seq1_input_ids=seq1_input_ids,
-                seq2_input_ids=seq2_input_ids,
-                seq1_attention_mask=seq1_attention_mask,
-                seq2_attention_mask=seq2_attention_mask,
-            )
+            with accelerator.autocast():
+                outputs = model(
+                    seq1_input_ids=seq1_input_ids,
+                    seq2_input_ids=seq2_input_ids,
+                    seq1_attention_mask=seq1_attention_mask,
+                    seq2_attention_mask=seq2_attention_mask,
+                )
             clip_embed1, clip_embed2, _, logit_scale, _ = outputs[:5]
 
             if clip_embed1 is not None:

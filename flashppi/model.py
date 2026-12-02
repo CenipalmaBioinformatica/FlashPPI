@@ -4,10 +4,13 @@ import torch.nn.functional as F
 from typing import Literal, Optional
 from transformers import AutoModel
 from .config import ModelConfig
+from .device import is_npu_available, patch_npu_sdpa
 from .layers import TransformerConfig, MLPHead, TransformerLayers
 
 
 def load_plm_model(model_name: str):
+    if is_npu_available():
+        patch_npu_sdpa()
     model = AutoModel.from_pretrained(model_name, trust_remote_code=True)
     # Remove unused ESM modules that cause DDP issues
     if hasattr(model, 'pooler'):
@@ -287,13 +290,17 @@ class FlashPPIModel(nn.Module):
 
     def gradient_checkpointing_enable(self):
         """Enable gradient checkpointing for the PLM backbone and contact head transformer if supported."""
-        if hasattr(self.plm, 'gradient_checkpointing_enable'):
+        if getattr(self.plm, "supports_gradient_checkpointing", False):
             self.plm.gradient_checkpointing_enable()
+        elif hasattr(self.plm, "gradient_checkpointing_enable"):
+            print(
+                f"WARNING: {type(self.plm).__name__} does not support gradient checkpointing; skipping PLM backbone."
+            )
         self.contact_head.transformer.gradient_checkpointing = True
-    
+
     def gradient_checkpointing_disable(self):
         """Disable gradient checkpointing for the PLM backbone and contact head transformer if supported."""
-        if hasattr(self.plm, 'gradient_checkpointing_disable'):
+        if getattr(self.plm, "supports_gradient_checkpointing", False):
             self.plm.gradient_checkpointing_disable()
         self.contact_head.transformer.gradient_checkpointing = False
 

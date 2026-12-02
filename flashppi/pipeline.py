@@ -9,6 +9,7 @@ from Bio import SeqIO
 from tqdm import tqdm
 from transformers import AutoModel, AutoTokenizer
 
+from .device import get_autocast_params, get_default_device
 from .embed_store import (
     EmbeddingStore,
     default_cache_path,
@@ -20,9 +21,11 @@ from .embed_store import (
 
 def load_model(
     model_name: str = "tattabio/flashppi",
-    device: Union[str, torch.device] = "cuda",
+    device: Optional[Union[str, torch.device]] = None,
 ) -> Tuple[AutoModel, AutoTokenizer]:
     """Loads tokenizer and model weights for FlashPPI."""
+    if device is None:
+        device = get_default_device()
     print(f"Loading model and tokenizer ({model_name}) to {device}...")
     tokenizer = AutoTokenizer.from_pretrained(model_name, trust_remote_code=True)
     model = AutoModel.from_pretrained(model_name, trust_remote_code=True).to(device).eval()
@@ -54,7 +57,7 @@ def ensure_embeddings(
     h5_path: Optional[str] = None,
     model: Optional[torch.nn.Module] = None,
     tokenizer=None,
-    device: Union[str, torch.device] = "cuda",
+    device: Optional[Union[str, torch.device]] = None,
     batch_size: int = 64,
     max_len: int = 1024,
     model_name: str = "tattabio/flashppi",
@@ -66,6 +69,8 @@ def ensure_embeddings(
     Ensures that protein embeddings exist in an HDF5 cache, creating or resuming them if needed,
     and returns an open EmbeddingStore instance.
     """
+    if device is None:
+        device = get_default_device()
     if not h5_path:
         if not fasta_path:
             raise ValueError("Either fasta_path or h5_path must be provided.")
@@ -132,7 +137,7 @@ def score_pairs(
     c_store: EmbeddingStore,
     tasks: Sequence[Tuple[int, int]],
     contact_batch_size: int = 64,
-    device: Union[str, torch.device] = "cuda",
+    device: Optional[Union[str, torch.device]] = None,
     desc: str = "Contact prediction",
     raw_scores_path: Optional[str] = None,
     is_host_list: Optional[Sequence[bool]] = None,
@@ -142,13 +147,15 @@ def score_pairs(
     Returns a 1D numpy array of contact scores aligned with `tasks`.
     Optionally streams raw candidate scores to a Parquet file.
     """
+    if device is None:
+        device = get_default_device()
+
     n_tasks = len(tasks)
     if n_tasks == 0:
         return np.empty(0, dtype=np.float32)
 
     scores_out = np.zeros(n_tasks, dtype=np.float32)
-    autocast_device = str(device).split(":")[0] if "cuda" in str(device) else "cpu"
-    autocast_dtype = torch.float16 if "cuda" in str(device) else torch.bfloat16
+    autocast_device, autocast_dtype = get_autocast_params(device)
 
     parquet_rows = [] if raw_scores_path else None
 

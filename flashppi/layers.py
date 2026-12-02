@@ -132,7 +132,11 @@ class Attention(nn.Module):
 
         q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
 
-        attn_mask = attention_mask.unsqueeze(1).unsqueeze(2).bool() if attention_mask is not None else None
+        attn_mask = (
+            attention_mask[:, None, None, :].expand(bsz, 1, seqlen, seqlen).bool()
+            if attention_mask is not None
+            else None
+        )
         output = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, dropout_p=0.0, is_causal=False)
         output = output.transpose(1, 2).contiguous().view(bsz, seqlen, self.n_heads * self.head_dim)
         return self.wo(output)

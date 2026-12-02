@@ -13,6 +13,7 @@ import argparse
 import os
 import torch
 
+from flashppi.device import get_default_device, max_memory_allocated_mb
 from flashppi.embed_store import default_cache_path, write_embedding_store
 from flashppi.pipeline import load_model, read_fasta
 
@@ -56,10 +57,16 @@ def main():
         action="store_true",
         help="Force recomputing and overwrite existing cache file.",
     )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default=None,
+        help="Device to run inference on (default: auto-detect npu, cuda, or cpu).",
+    )
 
     args = parser.parse_args()
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = args.device or get_default_device()
     h5_output = args.output if args.output else default_cache_path(args.fasta)
 
     print(f"Input FASTA: {args.fasta}")
@@ -86,9 +93,9 @@ def main():
 
     file_size_mb = os.path.getsize(h5_output) / (1024 * 1024)
     print(f"Done! Embedding store saved to: {h5_output} ({file_size_mb:.2f} MB)")
-    if torch.cuda.is_available():
-        max_vram = torch.cuda.max_memory_allocated() / (1024 * 1024)
-        print(f"Peak VRAM allocated: {max_vram:.2f} MB")
+    max_vram = max_memory_allocated_mb(device)
+    if max_vram is not None:
+        print(f"Peak device memory allocated: {max_vram:.2f} MB")
 
 
 if __name__ == "__main__":
